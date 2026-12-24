@@ -8,7 +8,9 @@ An Omarchy bar pill (`₿ 3/5`) and dropdown that check whether Bitcoin is movin
 | 2–3 | `BUILDING` (yellow) |
 | 4–5 | `SUPPORTIVE` (green) |
 
-It is a checklist, not investment advice.
+The regime changes only after the new level has held for two days in a row. Until then the panel shows the coming change, such as "SUPPORTIVE if it holds". The number in the pill is always the current score; its color is the regime's.
+
+It is a checklist, not investment advice. In a backtest from January 2024 to December 2026, high scores did not predict rallies. That test scored one premium sample a day and had no two-day rule, so it does not cover the current version exactly.
 
 ## Install
 
@@ -40,7 +42,7 @@ omarchy bar move omarchy-btc-regime --before omarchy.agents
 - In the dropdown, `r` refreshes and `Esc` closes.
 - From a hotkey: `omarchy-shell shell toggle omarchy-btc-regime`. The widget has to be on the bar.
 
-To remove it, run `omarchy plugin remove omarchy-btc-regime`, then delete `~/.cache/omarchy-btc-regime` and `~/.config/omarchy-btc-regime`.
+To remove it, run `omarchy plugin remove omarchy-btc-regime`, then delete `omarchy-btc-regime` in `~/.cache`, `~/.config` and `~/.local/state`.
 
 ## Signals
 
@@ -49,12 +51,12 @@ To remove it, run `omarchy plugin remove omarchy-btc-regime`, then delete `~/.ca
 | Macro | 10Y real yield below its 20D average, dollar not at a 20D high | Real yield above its average and higher than 5 observations ago |
 | ETF flows | 5D net inflow, most of the 5 days green | 5D and 10D net outflow, most of the 10 days red |
 | Stablecoins | USDT + USDC supply up over 7D and 30D | Down over both |
-| Spot vs leverage | Coinbase premium with calm funding | Discount, hot funding and a 24h open interest spike together |
+| Spot vs leverage | Coinbase premium over the last 24 hours with calm funding | Discount, hot funding and a 24h open interest spike together |
 | Price structure | Above the 50D average and within 3% of the 20D high | Below the 20D and 50D averages, making lower lows |
 
 Anything else is yellow. A signal without usable data is grey and does not count.
 
-The Coinbase premium converts Binance's USDT price to dollars using Coinbase's USDT-USD rate. Without that, USDT trading at $0.999 looks like a −0.1% premium. Set `adjust_for_usdt` to `false` for the raw version.
+The premium is the average of the last 24 finished hours, from hourly closes on both exchanges; the row also shows the live value. It converts Binance's USDT price to dollars using Coinbase's USDT-USD rate. Without that, USDT trading at $0.999 looks like a −0.1% premium. Set `adjust_for_usdt` to `false` for the raw version.
 
 ## Data sources
 
@@ -87,6 +89,12 @@ The snapshot is `~/.cache/omarchy-btc-regime/state.json`. To see it from a termi
 python3 ~/.config/omarchy/plugins/omarchy-btc-regime/fetch.py --force --print
 ```
 
+## Score history
+
+Each UTC day's last complete reading is added to `~/.local/state/omarchy-btc-regime/history.jsonl`, one JSON object per line, with the price, the score and every signal. It drives the two-day rule and the comparison with last week, which appears once there are 7 days of history. Days when the machine is off are missing. Days missing a signal are recorded but not compared.
+
+This file cannot be downloaded again, so back it up if you want to evaluate the score later.
+
 ## Configuration
 
 The first run writes `~/.config/omarchy-btc-regime/config.json` with the defaults. Press Refresh after editing it. Missing or mistyped values fall back to the default.
@@ -96,12 +104,13 @@ The first run writes `~/.config/omarchy-btc-regime/config.json` with the default
 | `refresh.live_minutes` | 15 | Minimum 5; `0` turns off background refreshing |
 | `refresh.daily_minutes` | 720 | Minimum 60 |
 | `score.yellow_min`, `score.green_min` | 2, 4 | Greens needed for each regime |
+| `score.confirm_days` | 2 | Days a new regime must hold; `1` turns this off |
 | `macro.ma_days`, `high_days`, `trend_days` | 20, 20, 5 | Yield average, dollar high and yield trend windows |
 | `etf.short_days`, `long_days` | 5, 10 | Flow windows, in trading days |
 | `etf.flat_usd_m` | 0 | Net flow, in $M, treated as flat |
 | `etf.cryptoetf_api_key` | empty | Optional cryptoetf.today key |
 | `stablecoins.flat_pct` | 0.05 | Supply change treated as flat |
-| `leverage.premium_min_pct` | 0.01 | Premium or discount that counts |
+| `leverage.premium_min_pct` | 0.01 | 24-hour premium or discount that counts |
 | `leverage.adjust_for_usdt` | true | See above |
 | `leverage.funding_flat_min_pct`, `funding_flat_max_pct` | −0.03, 0.01 | Calm funding range per 8h; 0.01 is the exchanges' neutral rate |
 | `leverage.funding_hot_pct` | 0.03 | Hot funding per 8h |

@@ -96,6 +96,26 @@ Column {
     }
   }
 
+  PlainText {
+    width: parent.width
+    visible: text !== ""
+    text: {
+      var snapshot = root.snapshot
+      if (!snapshot) return ""
+      var parts = []
+      if (snapshot.weekAgo !== null) {
+        var direction = snapshot.score > snapshot.weekAgo ? "up" : snapshot.score < snapshot.weekAgo ? "down" : "same"
+        var trend = root.strings.t("trend." + direction)
+        parts.push(direction === "same" ? trend : trend.arg(snapshot.weekAgo))
+      }
+      if (snapshot.pending !== "") parts.push(root.strings.t("pending").arg(snapshot.pending))
+      return parts.join(" · ")
+    }
+    color: root.dim
+    font.pixelSize: Style.font.bodySmall
+    wrapMode: Text.Wrap
+  }
+
   PanelSeparator { foreground: Commons.Color.popups.text }
 
   PlainText {

@@ -36,7 +36,9 @@ function parse(raw) {
     priceStale: state.price_stale === true,
     score: count(state.score, IDS.length),
     total: IDS.length,
+    weekAgo: typeof state.score_week_ago === "number" ? count(state.score_week_ago, IDS.length) : null,
     regime: text(state.regime, 24),
+    pending: text(state.pending, 24),
     level: level(state.level),
     signals: signals,
     notes: (Array.isArray(state.notes) ? state.notes : []).slice(0, 10).map(function(n) { return text(n, 200) })

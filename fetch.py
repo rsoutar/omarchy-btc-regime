@@ -8,7 +8,8 @@ Standard library only. Run by the bar widget; also works by hand:
   fetch.py --print    also print the snapshot
 
 Each feed keeps its last good data in feeds.json, so one failing endpoint
-marks its signal stale instead of losing the panel.
+marks its signal stale instead of losing the panel. One reading a day is kept
+in ~/.local/state/omarchy-btc-regime/history.jsonl.
 """
 
 import csv
@@ -39,7 +40,7 @@ DEFAULTS = {
         "live_minutes": 15,      # price, premium, funding, OI; 0 = only by hand
         "daily_minutes": 720,    # FRED, ETF flows, stablecoins
     },
-    "score": {"yellow_min": 2, "green_min": 4},
+    "score": {"yellow_min": 2, "green_min": 4, "confirm_days": 2},
     "macro": {"ma_days": 20, "high_days": 20, "trend_days": 5},
     "etf": {
         "short_days": 5,
@@ -102,7 +103,7 @@ def merge_config(defaults, given):
             out[key] = value if isinstance(value, str) else default
     # Values used as window lengths must stay whole and positive.
     for key in ("ma_days", "high_days", "trend_days", "short_days", "long_days", "fast_sma", "slow_sma",
-                "swing_days", "lower_low_days"):
+                "swing_days", "lower_low_days", "confirm_days"):
         if key in out:
             out[key] = min(100, max(1, int(out[key])))
     for key in ("live_minutes", "daily_minutes"):
@@ -130,17 +131,20 @@ def load_config(path):
 
 # ------------------------------------------------------------------ storage
 
-def write_json(path, value, indent=None):
+def write_text(path, text):
     """Replace path in one step, so a reader never sees half a file."""
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
     try:
         with os.fdopen(fd, "w") as handle:
-            json.dump(value, handle, indent=indent, allow_nan=False)
-            handle.write("\n")
+            handle.write(text)
         os.replace(temp, path)
     except BaseException:
         os.unlink(temp)
         raise
+
+
+def write_json(path, value, indent=None):
+    write_text(path, json.dumps(value, indent=indent, allow_nan=False) + "\n")
 
 
 def read_json(path):
@@ -322,15 +326,43 @@ def fetch_spot(config):
     return {"price": quote["mid"], "source": source}
 
 
+def coinbase_hours(product):
+    """{hour start: close} for the last 300 hours."""
+    rows = get_json("https://api.exchange.coinbase.com/products/%s/candles?granularity=3600" % product)
+    return {int(r[0]): number(r[4], 0.01, 1e8) for r in rows}
+
+
+def binance_hours():
+    def ask(host):
+        rows = get_json("https://%s/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=30" % host)
+        return {int(r[0]) // 1000: number(r[4], 1, 1e8) for r in rows}
+    return first_of(("binance.com", lambda: ask("api.binance.com")),
+                    ("binance.vision", lambda: ask("data-api.binance.vision")))[1]
+
+
+def average_premium(coinbase, binance, tether, now):
+    """Mean premium over the last 24 finished hours, with and without the USDT rate."""
+    current = int(now) // 3600 * 3600
+    hours = [h for h in range(current - 24 * 3600, current, 3600) if h in coinbase and h in binance and h in tether]
+    if len(hours) < 20:
+        raise FeedError("incomplete hourly prices")
+    quotes = [{"coinbase": coinbase[h], "binance": binance[h], "usdt": number(tether[h], 0.5, 1.5)} for h in hours]
+    return {"avg_pct": mean([premium_pct(q, True) for q in quotes]),
+            "avg_raw_pct": mean([premium_pct(q, False) for q in quotes])}
+
+
 def fetch_premium(config):
-    # All three quotes come from one moment or not at all: a premium between a
+    # All the quotes come from one moment or not at all: a premium between a
     # fresh price and an old one would be noise.
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(6) as pool:
         coinbase = pool.submit(coinbase_quote, "BTC-USD")
         binance = pool.submit(binance_quote)
         tether = pool.submit(coinbase_quote, "USDT-USD")
+        hours = [pool.submit(coinbase_hours, "BTC-USD"), pool.submit(binance_hours),
+                 pool.submit(coinbase_hours, "USDT-USD")]
         return {"coinbase": coinbase.result()["mid"], "binance": binance.result()["mid"],
-                "usdt": number(tether.result()["mid"], 0.5, 1.5)}
+                "usdt": number(tether.result()["mid"], 0.5, 1.5),
+                **average_premium(*(h.result() for h in hours), time.time())}
 
 
 def oi_change(first, last):
@@ -488,7 +520,9 @@ def premium_pct(p, adjust):
 
 
 def leverage_signal(premium, perp, c):
-    gap = premium_pct(premium, c["adjust_for_usdt"])
+    # Scored on the day's average; a single moment flips sign within minutes.
+    gap = premium["avg_pct" if c["adjust_for_usdt"] else "avg_raw_pct"]
+    live = premium_pct(premium, c["adjust_for_usdt"])
     funding, oi = perp["funding_pct"], perp["oi_change_pct"]
     positive, negative = gap >= c["premium_min_pct"], gap <= -c["premium_min_pct"]
     # Rates are quoted to 4 decimals; the epsilon keeps 0.01 equal to 0.01.
@@ -507,8 +541,8 @@ def leverage_signal(premium, perp, c):
         status, reason = "yellow", "US spot bid, but funding is not calm"
     else:
         status, reason = "yellow", "No clear spot or leverage lead"
-    return (status, signed(gap, 3, suffix="% premium"),
-            "Funding %s/8h · OI 24h %s" % (signed(funding, 4, suffix="%"), signed(oi, 1, suffix="%")), reason)
+    return (status, signed(gap, 3, suffix="% premium 24h"),
+            "Now %s · funding %s/8h · OI 24h %s" % (signed(live, 3, suffix="%"), signed(funding, 4, suffix="%"), signed(oi, 1, suffix="%")), reason)
 
 
 def price_signal(price, candles, today, c):
@@ -582,7 +616,83 @@ def regime(score, c):
     return "HEADWIND", "red"
 
 
-def build_state(entries, config, now, config_note=""):
+# ------------------------------------------------------------------ history
+
+HISTORY_GAP_DAYS = 7  # readings further apart than this are not "in a row"
+
+
+def parse_history(text):
+    """The readable, complete records in file order. Others stay in the file."""
+    out = []
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+            date, score = day(record["date"]), record["score"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        # A score missing a signal is not comparable with a full one.
+        if type(score) is int and 0 <= score <= len(SIGNALS) and record.get("scored") == len(SIGNALS):
+            out.append({"date": date, "score": score})
+    return out
+
+
+def days_between(first, last):
+    return (datetime.strptime(last, "%Y-%m-%d") - datetime.strptime(first, "%Y-%m-%d")).days
+
+
+def confirmed_regime(scores, c):
+    """The regime after a run of daily scores [(date, score)], oldest first.
+
+    It moves only once the new level has held for confirm_days readings.
+    """
+    confirmed, run, last = None, 0, None
+    for date, score in scores:
+        level = regime(score, c)
+        if last is None or days_between(last[0], date) > HISTORY_GAP_DAYS:
+            confirmed, run = level, 1
+        else:
+            run = run + 1 if level == last[1] else 1
+        if run >= c["confirm_days"]:
+            confirmed = level
+        last = (date, level)
+    return confirmed
+
+
+def score_a_week_ago(past, today):
+    """The reading from 7 days ago, or the nearest one up to 3 days older."""
+    for record in reversed(past):
+        age = days_between(record["date"], today)
+        if 7 <= age <= 10:
+            return record["score"]
+        if age > 10:
+            break
+    return None
+
+
+def updated_history(text, state, today):
+    """text with today's record added, or replaced by this later reading."""
+    if state["price_stale"] or state["price"] is None or not state["scored"]:
+        return text
+    lines = text.splitlines()
+    try:
+        last = json.loads(lines[-1])
+        if last["date"] == today:
+            # An outage in the evening must not cost the day its full reading.
+            if last["scored"] > state["scored"]:
+                return text
+            lines.pop()
+    except (IndexError, ValueError, KeyError, TypeError):
+        pass
+    lines.append(json.dumps({
+        "date": today, "at": state["updated_at"], "price": state["price"],
+        "score": state["score"], "scored": state["scored"], "regime": state["regime"],
+        "signals": {row["id"]: row["status"] for row in state["signals"]},
+        "values": {row["id"]: row["value"] for row in state["signals"]},
+    }, ensure_ascii=False))
+    return "\n".join(lines) + "\n"
+
+
+def build_state(entries, config, now, config_note="", past=()):
     today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
     health = {name: feed_health(name, entries.get(name, {}), now) for name in FEEDS}
     data = {name: entry.get("data") for name, entry in entries.items()}
@@ -603,7 +713,13 @@ def build_state(entries, config, now, config_note=""):
 
     score = sum(row["status"] == "green" for row in signals)
     scored = sum(row["status"] != "unknown" for row in signals)
-    label, level = regime(score, config["score"]) if scored else ("NO DATA", "unknown")
+    past = [r for r in past if r["date"] < today]
+    readings = [(r["date"], r["score"]) for r in past]
+    if scored == len(SIGNALS):
+        readings.append((today, score))
+    current = regime(score, config["score"]) if scored else ("NO DATA", "unknown")
+    recent = readings and days_between(readings[-1][0], today) <= HISTORY_GAP_DAYS
+    label, level = confirmed_regime(readings, config["score"]) if scored and recent else current
 
     price, change = None, None
     if data.get("spot"):
@@ -622,8 +738,10 @@ def build_state(entries, config, now, config_note=""):
         "price_stale": bool(health["spot"][1]),
         "score": score,
         "scored": scored,
+        "score_week_ago": score_a_week_ago(past, today) if scored == len(SIGNALS) else None,
         "regime": label,
         "level": level,
+        "pending": current[0] if scored == len(SIGNALS) and current[0] != label else "",
         "signals": signals,
         "notes": notes,
     }
@@ -652,8 +770,12 @@ def refresh(entries, config, names, now, fetchers=FETCHERS):
 
 
 def valid_entries(raw):
-    return {name: entry for name, entry in raw.items() if name in FEEDS and isinstance(entry, dict)
-            and ("data" not in entry or isinstance(entry.get("fetched_at"), (int, float)))}
+    entries = {name: entry for name, entry in raw.items() if name in FEEDS and isinstance(entry, dict)
+               and ("data" not in entry or isinstance(entry.get("fetched_at"), (int, float)))}
+    # Version 1.0.0 cached no average; dropping the entry fetches one now.
+    if "avg_pct" not in entries.get("premium", {}).get("data", {"avg_pct": 0}):
+        del entries["premium"]
+    return entries
 
 
 def acquire_lock(path, wait):
@@ -677,7 +799,10 @@ def main(argv):
     home = Path.home()
     cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / APP
     config_path = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / APP / "config.json"
+    # Not in the cache, which is fair game for cleaners: this cannot be refetched.
+    history_path = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / APP / "history.jsonl"
     cache.mkdir(parents=True, exist_ok=True)
+    history_path.parent.mkdir(parents=True, exist_ok=True)
     lock = acquire_lock(cache / "lock", 60 if force else 0)
     if lock is None:
         return 0
@@ -692,8 +817,14 @@ def main(argv):
         if due:
             entries = refresh(entries, config, due, now)
             write_json(cache / "feeds.json", entries)
-        state = build_state(entries, config, now, note)
+        # Any other read error stops here rather than replacing the history.
+        history = history_path.read_text() if history_path.exists() else ""
+        state = build_state(entries, config, now, note, parse_history(history))
         write_json(cache / "state.json", state)
+        today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
+        updated = updated_history(history, state, today)
+        if updated != history:
+            write_text(history_path, updated)
     finally:
         lock.close()
     if "--print" in argv:

@@ -64,7 +64,9 @@ class Signals(unittest.TestCase):
         self.assertEqual(status(238, 238, 230), "yellow")
 
     def leverage(self, gap, funding, oi):
-        premium = {"coinbase": 50000 * (1 + gap / 100), "binance": 50000, "usdt": 1.0}
+        # The live quote disagrees on purpose: only the average is scored.
+        premium = {"coinbase": 50000 * (1 - gap / 100), "binance": 50000, "usdt": 1.0,
+                   "avg_pct": gap, "avg_raw_pct": 0}
         return f.leverage_signal(premium, {"funding_pct": funding, "oi_change_pct": oi}, C["leverage"])[0]
 
     def test_leverage(self):
@@ -81,6 +83,18 @@ class Signals(unittest.TestCase):
         quote = {"coinbase": 49950, "binance": 50000, "usdt": 0.999}
         self.assertAlmostEqual(f.premium_pct(quote, True), 0, places=6)
         self.assertAlmostEqual(f.premium_pct(quote, False), -0.1, places=6)
+
+    def test_premium_average_uses_finished_hours_all_sources_have(self):
+        now = NOW // 3600 * 3600 + 600
+        hours = [now // 3600 * 3600 - 3600 * i for i in range(30)]
+        coinbase = {h: 50050.0 for h in hours}
+        coinbase[hours[0]] = 90000.0  # the unfinished hour
+        coinbase[hours[25]] = 90000.0  # more than a day ago
+        binance, tether = {h: 50000.0 for h in hours}, {h: 1.0 for h in hours}
+        del tether[hours[3]]
+        self.assertAlmostEqual(f.average_premium(coinbase, binance, tether, now)["avg_pct"], 0.1)
+        with self.assertRaises(f.FeedError):
+            f.average_premium(coinbase, binance, dict(list(tether.items())[:10]), now)
 
     def test_price(self):
         def status(price, c): return f.price_signal(price, c, TODAY, C["price"])[0]
@@ -134,7 +148,7 @@ def good_entries(now=NOW):
     data = {
         "real_yield": series(FALLING), "dollar": series(FALLING), "etf": series([100.0] * 12),
         "stablecoins": {"now": 2.4e11, "d7": 2.3e11, "d30": 2.2e11}, "spot": {"price": 209},
-        "premium": {"coinbase": 50050, "binance": 50000, "usdt": 1}, "perp": {"funding_pct": 0.001, "oi_change_pct": 1},
+        "premium": {"coinbase": 50050, "binance": 50000, "usdt": 1, "avg_pct": 0.1, "avg_raw_pct": 0.1}, "perp": {"funding_pct": 0.001, "oi_change_pct": 1},
         "candles": candles([100 + i for i in range(110)]),
     }
     return {k: {"data": v, "fetched_at": now, "attempted_at": now} for k, v in data.items()}
@@ -187,6 +201,71 @@ class Snapshot(unittest.TestCase):
         entries["premium"]["data"] = {}
         state = f.build_state(entries, C, NOW)
         self.assertEqual((self.signal(state, "leverage")["status"], state["score"]), ("unknown", 4))
+
+
+class History(unittest.TestCase):
+    def confirmed(self, *scores, days=None):
+        days = days or ["2026-12-%02d" % (i + 1) for i in range(len(scores))]
+        return f.confirmed_regime(list(zip(days, scores)), C["score"])[1]
+
+    def test_a_new_level_needs_two_days(self):
+        self.assertEqual(self.confirmed(4), "green")          # nothing to compare with yet
+        self.assertEqual(self.confirmed(1, 4), "red")
+        self.assertEqual(self.confirmed(1, 4, 5), "green")    # same level, different score
+        self.assertEqual(self.confirmed(1, 1, 4, 1, 4), "red")
+        self.assertEqual(self.confirmed(4, 4, 1), "green")
+        self.assertEqual(self.confirmed(4, 4, 1, 0), "red")
+
+    def test_a_long_gap_starts_over(self):
+        self.assertEqual(self.confirmed(1, 1, 4, days=["2026-11-01", "2026-11-02", "2026-12-01"]), "green")
+
+    def test_confirmation_can_be_turned_off(self):
+        self.assertEqual(f.confirmed_regime([("2026-12-01", 1), ("2026-12-02", 4)],
+                                            {**C["score"], "confirm_days": 1})[1], "green")
+
+    def test_state_shows_confirmed_regime_pending_change_and_trend(self):
+        past = [{"date": "2026-12-17", "score": 1}, {"date": "2026-12-23", "score": 1}]
+        state = f.build_state(good_entries(), C, NOW, "", past)
+        self.assertEqual((state["score"], state["regime"], state["level"], state["pending"], state["score_week_ago"]),
+                         (5, "HEADWIND", "red", "SUPPORTIVE", 1))
+        past[-1]["score"] = 4
+        state = f.build_state(good_entries(), C, NOW, "", past)
+        self.assertEqual((state["regime"], state["pending"]), ("SUPPORTIVE", ""))
+
+    def test_a_missing_signal_neither_confirms_nor_trends(self):
+        entries = good_entries()
+        del entries["etf"], entries["perp"]
+        past = [{"date": "2026-12-17", "score": 5}, {"date": "2026-12-23", "score": 5}]
+        state = f.build_state(entries, C, NOW, "", past)
+        self.assertEqual((state["score"], state["regime"], state["pending"], state["score_week_ago"]),
+                         (3, "SUPPORTIVE", "", None))
+
+    def test_week_ago_allows_a_few_missing_days(self):
+        def ago(date): return f.score_a_week_ago([{"date": date, "score": 3}], TODAY)
+        self.assertEqual([ago("2026-12-17"), ago("2026-12-14"), ago("2026-12-13"), ago("2026-12-18")], [3, 3, None, None])
+
+    def test_file_keeps_one_line_a_day_and_never_loses_old_ones(self):
+        state = f.build_state(good_entries(), C, NOW)
+        old = '{"date": "2026-12-22", "score": 1, "scored": 5}\nnot json\n'
+        once = f.updated_history(old, state, TODAY)
+        self.assertTrue(once.startswith(old))
+        twice = f.updated_history(once, {**state, "price": 210}, TODAY)
+        self.assertEqual(len(twice.splitlines()), 3)
+        self.assertEqual(json.loads(twice.splitlines()[-1])["price"], 210)
+        self.assertEqual([r["date"] for r in f.parse_history(twice)], ["2026-12-22", TODAY])
+
+    def test_worse_readings_are_not_recorded(self):
+        state = f.build_state(good_entries(), C, NOW)
+        full = f.updated_history("", state, TODAY)
+        self.assertEqual(f.updated_history(full, {**state, "scored": 3, "score": 2}, TODAY), full)
+        self.assertEqual(f.updated_history("", {**state, "price_stale": True}, TODAY), "")
+
+    def test_cache_from_the_first_version_is_refetched(self):
+        entries = good_entries()
+        del entries["premium"]["data"]["avg_pct"]
+        self.assertNotIn("premium", f.valid_entries(entries))
+        self.assertIn("premium", f.valid_entries(good_entries()))
+        self.assertIn("premium", f.valid_entries({"premium": {"attempted_at": NOW, "error": "x"}}))
 
 
 class Schedule(unittest.TestCase):
