@@ -5,11 +5,13 @@ Standard library only. Run by the bar widget; also works by hand:
 
   fetch.py            refresh whatever is due (exits at once when nothing is)
   fetch.py --force    refresh every feed now
+  fetch.py --live     refresh the live feeds now, the daily ones only if due
   fetch.py --print    also print the snapshot
 
 Each feed keeps its last good data in feeds.json, so one failing endpoint
 marks its signal stale instead of losing the panel. One reading a day is kept
-in ~/.local/state/omarchy-btc-regime/history.jsonl.
+in ~/.local/state/omarchy-btc-regime/history.jsonl. The web version can add
+reconstructed days beside it in backfill.jsonl; readings always win over those.
 """
 
 import csv
@@ -225,7 +227,7 @@ def first_of(*sources):
 
 # -------------------------------------------------------------------- feeds
 
-def parse_fred(text):
+def parse_fred(text, keep=120):
     rows = []
     for row in list(csv.reader(io.StringIO(text)))[1:]:
         # Holidays are listed with an empty value.
@@ -233,7 +235,7 @@ def parse_fred(text):
             rows.append([day(row[0]), number(row[1], -20, 1000)])
     if len(rows) < 21:
         raise FeedError("too few observations")
-    return rows[-120:]
+    return rows[-keep:]
 
 
 def fred(series):
@@ -243,7 +245,7 @@ def fred(series):
     return {"rows": parse_fred(http_get(url))}
 
 
-def clean_flows(rows, scale=1.0):
+def clean_flows(rows, scale=1.0, keep=120):
     """[[day, net flow in $M]], oldest first, without market holidays.
 
     Sources list holidays and not-yet-published days as exactly 0.
@@ -257,7 +259,7 @@ def clean_flows(rows, scale=1.0):
             out[day(date)] = round(value, 1)
     if len(out) < 10:
         raise FeedError("too few days of flows")
-    return sorted([d, v] for d, v in out.items())[-120:]
+    return sorted([d, v] for d, v in out.items())[-keep:]
 
 
 def etf_coinboss():
@@ -397,7 +399,7 @@ def fetch_perp(config):
     return {**data, "source": source}
 
 
-def clean_candles(rows):
+def clean_candles(rows, keep=150):
     """[[day, high, low, close]], oldest first; the last may still be open."""
     out = {}
     for start, high, low, close in rows:
@@ -405,7 +407,7 @@ def clean_candles(rows):
         out[date] = [number(v, 1, 1e8) for v in (high, low, close)]
     if len(out) < 101:
         raise FeedError("too few candles")
-    return [[d, *v] for d, v in sorted(out.items())][-150:]
+    return [[d, *v] for d, v in sorted(out.items())][-keep:]
 
 
 def candles_coinbase():
@@ -636,6 +638,13 @@ def parse_history(text):
     return out
 
 
+def merge_history(readings, backfill):
+    """Both sets of parsed records by date; a real reading replaces a rebuilt one."""
+    merged = {r["date"]: r for r in backfill}
+    merged.update((r["date"], r) for r in readings)
+    return [merged[date] for date in sorted(merged)]
+
+
 def days_between(first, last):
     return (datetime.strptime(last, "%Y-%m-%d") - datetime.strptime(first, "%Y-%m-%d")).days
 
@@ -669,6 +678,15 @@ def score_a_week_ago(past, today):
     return None
 
 
+def history_record(state, date):
+    return {
+        "date": date, "at": state["updated_at"], "price": state["price"],
+        "score": state["score"], "scored": state["scored"], "regime": state["regime"],
+        "signals": {row["id"]: row["status"] for row in state["signals"]},
+        "values": {row["id"]: row["value"] for row in state["signals"]},
+    }
+
+
 def updated_history(text, state, today):
     """text with today's record added, or replaced by this later reading."""
     if state["price_stale"] or state["price"] is None or not state["scored"]:
@@ -683,12 +701,7 @@ def updated_history(text, state, today):
             lines.pop()
     except (IndexError, ValueError, KeyError, TypeError):
         pass
-    lines.append(json.dumps({
-        "date": today, "at": state["updated_at"], "price": state["price"],
-        "score": state["score"], "scored": state["scored"], "regime": state["regime"],
-        "signals": {row["id"]: row["status"] for row in state["signals"]},
-        "values": {row["id"]: row["value"] for row in state["signals"]},
-    }, ensure_ascii=False))
+    lines.append(json.dumps(history_record(state, today), ensure_ascii=False))
     return "\n".join(lines) + "\n"
 
 
@@ -794,7 +807,8 @@ def acquire_lock(path, wait):
 
 
 def main(argv):
-    force = "--force" in argv
+    live = "--live" in argv
+    force = live or "--force" in argv
     started = time.time()
     home = Path.home()
     cache = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / APP
@@ -813,13 +827,19 @@ def main(argv):
             force = False
         config, note = load_config(config_path)
         now = time.time()
-        due = [name for name in FEEDS if is_due(name, entries.get(name, {}), config, now, force)]
+        due = [name for name in FEEDS if is_due(name, entries.get(name, {}), config, now,
+                                             force and (not live or FEEDS[name]["class"] == "live"))]
         if due:
             entries = refresh(entries, config, due, now)
             write_json(cache / "feeds.json", entries)
         # Any other read error stops here rather than replacing the history.
         history = history_path.read_text() if history_path.exists() else ""
-        state = build_state(entries, config, now, note, parse_history(history))
+        try:
+            backfill = history_path.with_name("backfill.jsonl").read_text()
+        except (OSError, ValueError):
+            backfill = ""
+        past = merge_history(parse_history(history), parse_history(backfill))
+        state = build_state(entries, config, now, note, past)
         write_json(cache / "state.json", state)
         today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         updated = updated_history(history, state, today)

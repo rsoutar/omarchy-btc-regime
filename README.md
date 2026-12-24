@@ -44,6 +44,71 @@ omarchy bar move omarchy-btc-regime --before omarchy.agents
 
 To remove it, run `omarchy plugin remove omarchy-btc-regime`, then delete `omarchy-btc-regime` in `~/.cache`, `~/.config` and `~/.local/state`.
 
+## Web version
+
+The same checklist as a web page with a history chart, for a server with Docker. It needs no Omarchy and no API keys.
+
+```bash
+git clone https://github.com/<you>/omarchy-btc-regime.git && cd omarchy-btc-regime
+```
+
+```bash
+docker compose up -d --build
+```
+
+It listens on `127.0.0.1:8787` only, so point your reverse proxy there. For Caddy:
+
+```
+btc.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+For nginx, inside the `server` block that has your certificate:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8787;
+}
+```
+
+If the proxy itself runs in a container, `127.0.0.1` is the proxy, not the host. Put both on one Docker network and proxy to `btc-regime:8787` instead.
+
+The page is public and read-only: there is no login. Anyone can press Refresh, which updates price, premium, funding and open interest, at most once every 5 minutes for all visitors together. Daily sources keep to their own schedule.
+
+These go in a `.env` file next to `compose.yaml`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BTC_REGIME_PORT` | 8787 | Port on the host |
+| `BACKFILL_DAYS` | 365 | Past days to rebuild, up to 1000; `0` turns it off |
+| `REFRESH_COOLDOWN_SECONDS` | 300 | Minimum 60 |
+
+### Rebuilt days
+
+On first start, `web/backfill.py` scores the past year from the sources' archives, which takes a few minutes. It runs again if an archive failed or the server was off for a while. The page marks these days as rebuilt, and a full live reading always replaces one. They come close to what a live reading would have shown, with these differences:
+
+- Each day uses only what had been published by then, but publication times are approximated and later revisions are included.
+- Funding is the last settled rate, not the current one.
+- If Bybit cannot be reached, open interest covers only the last month. Before that, Spot vs leverage shows yellow where it may have been red. The score counts greens, so it does not change.
+- Changing the configuration does not rescore days already rebuilt. Delete `backfill.jsonl` and `backfill-meta.json` and restart to do that.
+
+### Data
+
+The `data` volume holds everything. Back up the history from time to time:
+
+```bash
+docker compose cp btc-regime:/data/state/omarchy-btc-regime/history.jsonl .
+```
+
+The configuration below is at `/data/config/omarchy-btc-regime/config.json` in the volume. To edit it:
+
+```bash
+docker compose exec btc-regime vi /data/config/omarchy-btc-regime/config.json
+```
+
+To update, run `git pull`, then `docker compose up -d --build`.
+
 ## Signals
 
 | Signal | Green | Red |
@@ -123,6 +188,10 @@ The first run writes `~/.config/omarchy-btc-regime/config.json` with the default
 
 ```bash
 python3 tests/test_fetch.py
+```
+
+```bash
+python3 tests/test_web.py
 ```
 
 ```bash
