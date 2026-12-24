@@ -576,7 +576,7 @@ def feed_health(name, entry, now):
 
 def regime(score, c):
     if score >= c["green_min"]:
-        return "RALLY READY", "green"
+        return "SUPPORTIVE", "green"
     if score >= c["yellow_min"]:
         return "BUILDING", "yellow"
     return "HEADWIND", "red"

@@ -146,7 +146,7 @@ class Snapshot(unittest.TestCase):
 
     def test_all_green(self):
         state = f.build_state(good_entries(), C, NOW)
-        self.assertEqual((state["score"], state["regime"], state["level"], state["notes"]), (5, "RALLY READY", "green", []))
+        self.assertEqual((state["score"], state["regime"], state["level"], state["notes"]), (5, "SUPPORTIVE", "green", []))
 
     def test_regime_bands(self):
         self.assertEqual([f.regime(n, C["score"])[1] for n in range(6)],

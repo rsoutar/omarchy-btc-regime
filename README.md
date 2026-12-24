@@ -6,7 +6,7 @@ An Omarchy bar pill (`₿ 3/5`) and dropdown that check whether Bitcoin is movin
 |---|---|
 | 0–1 | `HEADWIND` (red) |
 | 2–3 | `BUILDING` (yellow) |
-| 4–5 | `RALLY READY` (green) |
+| 4–5 | `SUPPORTIVE` (green) |
 
 It is a checklist, not investment advice.
 
