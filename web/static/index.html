@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="A five-signal check on whether Bitcoin is moving into a sustainable rally.">
+<title>BTC Regime</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>BTC Regime</h1>
+    <div class="actions">
+      <span id="updated" class="dim"></span>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+  </header>
+  <p id="message" role="status" hidden></p>
+
+  <section class="now" aria-label="Current reading">
+    <div class="summary">
+      <p class="price"><span id="price">—</span> <span id="change" class="dim"></span></p>
+      <p><span id="regime" class="badge" data-level="unknown">Loading</span></p>
+      <p id="score"></p>
+      <p id="trend" class="dim"></p>
+    </div>
+    <ul id="signals"></ul>
+  </section>
+  <ul id="notes" hidden></ul>
+
+  <section class="past" aria-labelledby="history-title">
+    <div class="bar">
+      <h2 id="history-title">History</h2>
+      <div id="ranges" role="group" aria-label="Date range">
+        <button type="button" data-days="30">30 days</button>
+        <button type="button" data-days="90">90 days</button>
+        <button type="button" data-days="365">1 year</button>
+        <button type="button" data-days="0">All</button>
+      </div>
+    </div>
+    <p id="history-note" class="dim"></p>
+    <div id="chart" tabindex="0" role="group" aria-label="Price, score and signals by day. Use the left and right arrow keys to read each day."></div>
+    <div id="tip" role="status" hidden></div>
+    <p id="legend" class="dim" hidden>
+      <span><i class="key" data-level="green"></i>Green (full height)</span>
+      <span><i class="key" data-level="yellow"></i>Yellow (medium)</span>
+      <span><i class="key" data-level="red"></i>Red (low)</span>
+      <span>Blank: no data</span>
+    </p>
+    <details id="table-box" hidden>
+      <summary>Show as a table</summary>
+      <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+    </details>
+  </section>
+  <footer class="dim">A checklist, not investment advice. In a backtest from January 2024 to December 2026, high scores did not predict rallies.</footer>
+</main>
+</body>
+</html>

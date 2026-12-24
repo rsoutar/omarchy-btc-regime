@@ -1,0 +1,22 @@
+services:
+  btc-regime:
+    build: .
+    image: btc-regime
+    restart: unless-stopped
+    ports:
+      # Only this machine can connect; the reverse proxy publishes it.
+      - "127.0.0.1:${BTC_REGIME_PORT:-8787}:8787"
+    environment:
+      BACKFILL_DAYS: "${BACKFILL_DAYS:-365}"
+      REFRESH_COOLDOWN_SECONDS: "${REFRESH_COOLDOWN_SECONDS:-300}"
+    volumes:
+      - data:/data
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      options: { max-size: "5m", max-file: "2" }
+
+volumes:
+  data:
