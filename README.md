@@ -17,7 +17,7 @@ It is a checklist, not investment advice. In a backtest from January 2024 to Dec
 From a git repository:
 
 ```bash
-omarchy plugin add https://github.com/<you>/omarchy-btc-regime.git --enable --section right
+omarchy plugin add https://github.com/rsoutar/omarchy-btc-regime.git --enable --section right
 ```
 
 From this folder, once it is a git repository with a commit:
