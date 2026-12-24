@@ -1,0 +1,18 @@
+{
+  "title.macro": "Macro",
+  "title.etf": "US spot ETF flows",
+  "title.stablecoins": "Stablecoin dry powder",
+  "title.leverage": "Spot vs leverage",
+  "title.price": "Price structure",
+  "score": "%1/%2 signals green",
+  "today": "%1 today (UTC)",
+  "refresh": "Refresh",
+  "refreshing": "Refreshing",
+  "updated": "Updated %1",
+  "updated.never": "Not updated yet",
+  "loading": "Fetching the first readings…",
+  "stale": "stale",
+  "footer.old": "These readings are old: the last successful update was %1.",
+  "footer.fetcher": "The fetcher did not finish. Run fetch.py --print in a terminal to see why.",
+  "tooltip": "BTC %1 · %2"
+}

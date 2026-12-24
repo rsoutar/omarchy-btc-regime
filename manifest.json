@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy-btc-regime",
+  "name": "BTC Regime",
+  "version": "1.0.0",
+  "author": "rsoutar",
+  "description": "Five-signal check on whether Bitcoin is moving into a sustainable rally",
+  "kinds": ["bar-widget", "panel"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "panel": "SummonPanel.qml"
+  },
+  "barWidget": {
+    "displayName": "BTC Regime",
+    "description": "Bitcoin rally checklist: macro, ETF flows, stablecoins, leverage and price",
+    "category": "Info",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
