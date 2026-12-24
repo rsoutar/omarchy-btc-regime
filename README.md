@@ -42,7 +42,27 @@ omarchy bar move omarchy-btc-regime --before omarchy.agents
 - In the dropdown, `r` refreshes and `Esc` closes.
 - From a hotkey: `omarchy-shell shell toggle omarchy-btc-regime`. The widget has to be on the bar.
 
-To remove it, run `omarchy plugin remove omarchy-btc-regime`, then delete `omarchy-btc-regime` in `~/.cache`, `~/.config` and `~/.local/state`.
+## Uninstall
+
+```bash
+omarchy plugin remove omarchy-btc-regime
+```
+
+This takes the pill off the bar and deletes the installed plugin. It leaves your settings, cached data and score history, so a reinstall picks up where you left off.
+
+To delete the settings and cached data too:
+
+```bash
+rm -r ~/.config/omarchy-btc-regime ~/.cache/omarchy-btc-regime
+```
+
+To delete the score history, which cannot be downloaded again:
+
+```bash
+rm -r ~/.local/state/omarchy-btc-regime
+```
+
+To hide the pill without uninstalling, run `omarchy plugin disable omarchy-btc-regime`.
 
 ## Web version
 
