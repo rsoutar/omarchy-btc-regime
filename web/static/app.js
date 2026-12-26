@@ -321,10 +321,21 @@ $("ranges").addEventListener("click", event => {
   range = Number(event.target.dataset.days)
   if (past) renderHistory()
 })
-$("chart").addEventListener("pointermove", point)
-$("chart").addEventListener("pointerdown", point)
+// The tip lets pointers through to the chart, so a tap on it is found by position.
+// The rest of that touch is ignored, or a slight slide would reopen the tip.
+let closedBy = null
+$("chart").addEventListener("pointermove", event => { if (event.pointerId !== closedBy) point(event) })
+$("chart").addEventListener("pointerdown", event => {
+  const tip = $("tip").getBoundingClientRect(), { clientX: x, clientY: y } = event
+  const onTip = !$("tip").hidden && x >= tip.left && x <= tip.right && y >= tip.top && y <= tip.bottom
+  closedBy = onTip && event.pointerType !== "mouse" ? event.pointerId : null
+  if (closedBy === null) point(event)
+  else hideTip()
+})
 $("chart").addEventListener("pointerleave", event => { if (event.pointerType === "mouse") hideTip() })
 $("chart").addEventListener("blur", hideTip)
+// A tap outside does not reliably blur the chart on a phone, so close the tip here.
+document.addEventListener("pointerdown", event => { if (!$("chart").contains(event.target)) hideTip() })
 $("chart").addEventListener("keydown", event => {
   if (event.key === "Escape") return hideTip()
   if (!view || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return
